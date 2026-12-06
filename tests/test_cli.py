@@ -68,6 +68,9 @@ def test_eval_against_ollama_records_runner_errors(
         return httpx.Response(200, json={"choices": [{"message": {"content": "A"}}]})
 
     respx.post("http://localhost:11434/v1/chat/completions").mock(side_effect=reply)
+    respx.get("http://localhost:11434/api/tags").respond(
+        200, json={"models": [{"name": "qwen:latest", "digest": "sha256:abc123"}]}
+    )
     out = tmp_path / "ollama.json"
 
     code = main(["eval", "-d", SEED, "-m", "qwen", "-p", "ollama", "--limit", "3", "-o", str(out)])
@@ -75,6 +78,7 @@ def test_eval_against_ollama_records_runner_errors(
     assert code == 0
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["settings"]["base_url"] == "http://localhost:11434/v1"
+    assert report["settings"]["model_digest"] == "sha256:abc123"
     assert report["metrics"]["errored_items"] == 1
     assert report["metrics"]["graded_items"] == 2
 

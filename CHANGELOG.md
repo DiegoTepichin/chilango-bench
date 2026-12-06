@@ -2,6 +2,19 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Response cache: `eval` stores every successful answer on disk under a content key (provider, endpoint without credentials, model, Ollama model digest, exact prompt, temperature and max tokens). Re-running an interrupted run resumes it without repeating finished calls. `--no-cache` turns it off and `--cache-dir` or `CHILANGO_CACHE_DIR` sets the folder. Judge calls are cached too.
+- `--concurrency N` keeps up to N model calls in flight (default 1). Results keep dataset order.
+- Reports record `cached` per result, `cached_items` in the metrics, and `concurrency` and the Ollama `model_digest` in the settings.
+
+### Changed
+
+- Latency totals and means count only the calls made in that run; answers read from the cache keep their original latency but are left out.
+- Ctrl+C during `eval` cancels the calls not yet started, lets calls in flight finish, writes no report and exits with code 130.
+
 ## [1.1.0] - 2026-11-27
 
 ### Added
@@ -49,6 +62,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 Initial harness and 40-item seed set.
 
+[Unreleased]: https://github.com/DiegoTepichin/chilango-bench/compare/v1.1.0...HEAD
 [1.1.0]: https://github.com/DiegoTepichin/chilango-bench/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/DiegoTepichin/chilango-bench/releases/tag/v1.0.0
 [0.1.0]: https://github.com/DiegoTepichin/chilango-bench/commits/main

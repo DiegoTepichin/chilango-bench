@@ -52,6 +52,9 @@ def test_a_run_with_no_graded_items_fails_and_writes_no_report(
     respx.post("http://localhost:11434/v1/chat/completions").mock(
         side_effect=httpx.ConnectError("connection refused")
     )
+    respx.get("http://localhost:11434/api/tags").mock(
+        side_effect=httpx.ConnectError("connection refused")
+    )
     output = tmp_path / "down.json"
 
     code = main(["eval", "-d", SEED, "-m", "m", "-p", "ollama", "--limit", "3", "-o", str(output)])

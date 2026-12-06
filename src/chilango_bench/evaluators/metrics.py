@@ -72,10 +72,14 @@ class BenchmarkMetrics(BaseModel):
     eval_types: dict[str, Score]
     average_score: float
     total_latency_seconds: float
+    """Sum over answers measured in this run; answers read from the cache are left out."""
     mean_latency_seconds: float
+    """Mean over answers measured in this run, errors included; 0 when every answer was cached."""
     total_prompt_tokens: int
     total_completion_tokens: int
     phantom: PhantomMetrics | None = None
+    cached_items: int = 0
+    """Items whose answer came from the response cache instead of a new model call."""
 
     @property
     def accuracy(self) -> float:
@@ -98,7 +102,8 @@ def bootstrap_score(outcomes: Sequence[bool], *, seed: int = BOOTSTRAP_SEED) -> 
 
 def aggregate_metrics(results: list[EvaluationResult]) -> BenchmarkMetrics:
     graded = [r for r in results if r.error is None]
-    latency = sum(r.latency_seconds for r in results)
+    measured = [r for r in results if not r.cached]
+    latency = sum(r.latency_seconds for r in measured)
     return BenchmarkMetrics(
         total_items=len(results),
         graded_items=len(graded),
@@ -110,10 +115,11 @@ def aggregate_metrics(results: list[EvaluationResult]) -> BenchmarkMetrics:
         eval_types=_scores_by(graded, lambda r: r.eval_type.value),
         average_score=round(sum(r.score for r in graded) / len(graded), 4) if graded else 0.0,
         total_latency_seconds=round(latency, 3),
-        mean_latency_seconds=round(latency / len(results), 3) if results else 0.0,
+        mean_latency_seconds=round(latency / len(measured), 3) if measured else 0.0,
         total_prompt_tokens=sum(r.prompt_tokens for r in results),
         total_completion_tokens=sum(r.completion_tokens for r in results),
         phantom=_phantom_metrics(graded),
+        cached_items=len(results) - len(measured),
     )
 
 

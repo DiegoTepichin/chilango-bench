@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chilango_bench import __version__
+from chilango_bench.config import get_settings
 from chilango_bench.core.exceptions import ChilangoBenchError, DatasetError
 from chilango_bench.dataset.loader import file_sha256, load_dataset
 from chilango_bench.dataset.models import EvaluationType, ReviewStatus
@@ -17,6 +18,12 @@ from chilango_bench.dataset.validator import validate_dataset_file
 from chilango_bench.evaluators.engine import PROMPT_TEMPLATE, EvaluationEngine, GenerationSettings
 from chilango_bench.reporting.leaderboard import leaderboard_markdown, load_reports
 from chilango_bench.reporting.models import DatasetInfo, ReportError, RunReport, RunSettings
+from chilango_bench.runners.cache import (
+    CachedRunner,
+    CacheIdentity,
+    ResponseCache,
+    normalize_base_url,
+)
 from chilango_bench.runners.factory import Provider, create_runner
 
 if TYPE_CHECKING:
@@ -25,9 +32,11 @@ if TYPE_CHECKING:
     from chilango_bench.dataset.models import BenchmarkItem
     from chilango_bench.evaluators.base import EvaluationResult
     from chilango_bench.evaluators.metrics import BenchmarkMetrics
+    from chilango_bench.runners.base import BaseRunner
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
+EXIT_INTERRUPTED = 130
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -58,6 +67,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     run.add_argument(
         "--accepted-only", action="store_true", help="evaluate only items a reviewer accepted"
+    )
+    run.add_argument(
+        "--concurrency",
+        type=_positive_int,
+        default=1,
+        help="model calls in flight at once (default 1; latency then includes queueing)",
+    )
+    run.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="neither read nor store answers in the response cache",
+    )
+    run.add_argument(
+        "--cache-dir",
+        type=Path,
+        help="response cache folder (default: $CHILANGO_CACHE_DIR or ~/.cache/chilango-bench)",
     )
 
     review = commands.add_parser("review", help="accept or reject unreviewed dataset items")
@@ -129,10 +154,22 @@ def run_eval(args: argparse.Namespace) -> int:
         _prepare_output(args.output)
     runner = create_runner(args.model, provider, args.base_url)
     judge = create_runner(args.judge, provider, args.base_url) if args.judge else None
+    digest = runner.model_digest()
+    cache = None if args.no_cache else ResponseCache(args.cache_dir or get_settings().cache_dir)
+    if cache is not None:
+        runner = _cached(runner, cache, provider, digest)
+        judge = _cached(judge, cache, provider, judge.model_digest()) if judge else None
     settings = GenerationSettings(temperature=args.temperature, max_tokens=args.max_tokens)
     engine = EvaluationEngine(runner, judge, settings)
     print(f"{args.model} ({provider.value}) on {len(items)} items", file=sys.stderr)
-    results, metrics = engine.run_benchmark(items, _print_progress)
+    try:
+        results, metrics = engine.run_benchmark(
+            items, _print_progress, concurrency=args.concurrency
+        )
+    except KeyboardInterrupt:
+        print(f"interrupted; {_resume_hint(runner, cache)}", file=sys.stderr)
+        return EXIT_INTERRUPTED
+    _print_cache_summary(runner, cache, metrics.cached_items, len(results))
     if metrics.graded_items == 0:
         print(f"error: no item could be graded; first {results[0].error}", file=sys.stderr)
         return EXIT_FAILURE
@@ -147,11 +184,13 @@ def run_eval(args: argparse.Namespace) -> int:
             ),
             settings=RunSettings(
                 provider=provider.value,
-                base_url=getattr(runner, "base_url", None),
+                base_url=getattr(_inner(runner), "base_url", None),
                 temperature=settings.temperature,
                 max_tokens=settings.max_tokens,
                 prompt_template=PROMPT_TEMPLATE,
                 judge_model=args.judge,
+                concurrency=args.concurrency,
+                model_digest=digest or None,
             ),
             metrics=metrics,
             results=results,
@@ -159,6 +198,46 @@ def run_eval(args: argparse.Namespace) -> int:
         report.save(args.output)
         print(f"wrote {args.output}", file=sys.stderr)
     return EXIT_OK
+
+
+def _cached(
+    runner: BaseRunner, cache: ResponseCache, provider: Provider, digest: str
+) -> CachedRunner:
+    identity = CacheIdentity(
+        provider=provider.value,
+        model=runner.model_name,
+        base_url=normalize_base_url(getattr(runner, "base_url", None)),
+        model_digest=digest,
+    )
+    return CachedRunner(runner, cache, identity)
+
+
+def _inner(runner: BaseRunner) -> BaseRunner:
+    return runner.runner if isinstance(runner, CachedRunner) else runner
+
+
+def _resume_hint(runner: BaseRunner, cache: ResponseCache | None) -> str:
+    if cache is None or not isinstance(runner, CachedRunner):
+        return "nothing was cached (--no-cache)"
+    stored = runner.misses - runner.write_failures
+    return (
+        f"{stored} new answer(s) cached in {cache.directory}, plus any call still in flight "
+        "once it finishes; run the same command to resume"
+    )
+
+
+def _print_cache_summary(
+    runner: BaseRunner, cache: ResponseCache | None, cached: int, total: int
+) -> None:
+    if cache is None or not isinstance(runner, CachedRunner):
+        return
+    print(f"cache {cache.directory}: {cached} of {total} answers from the cache", file=sys.stderr)
+    if runner.write_failures:
+        print(
+            f"warning: {runner.write_failures} answer(s) could not be cached: "
+            f"{runner.first_write_error}",
+            file=sys.stderr,
+        )
 
 
 def _prepare_output(path: Path) -> None:
@@ -195,6 +274,8 @@ def _select_items(
 
 def _print_progress(index: int, total: int, result: EvaluationResult) -> None:
     mark = "error" if result.error else ("ok" if result.is_correct else "wrong")
+    if result.cached:
+        mark += " (cached)"
     print(f"[{index}/{total}] {result.item_id}: {mark}", file=sys.stderr)
 
 
@@ -209,9 +290,18 @@ def _summary(model: str, metrics: BenchmarkMetrics) -> str:
             for name, score in metrics.categories.items()
         ),
         f"  unresolved answers: {metrics.unresolved_items}, errors: {metrics.errored_items}, "
-        f"mean latency: {metrics.mean_latency_seconds:.2f}s",
+        f"mean latency: {_latency(metrics)}",
     ]
     return "\n".join(lines)
+
+
+def _latency(metrics: BenchmarkMetrics) -> str:
+    if metrics.cached_items == 0:
+        return f"{metrics.mean_latency_seconds:.2f}s"
+    if metrics.cached_items == metrics.total_items:
+        return "not measured (every answer came from the cache)"
+    new = metrics.total_items - metrics.cached_items
+    return f"{metrics.mean_latency_seconds:.2f}s over {new} new answer(s), cached ones excluded"
 
 
 if __name__ == "__main__":

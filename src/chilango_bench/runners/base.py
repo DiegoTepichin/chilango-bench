@@ -14,6 +14,8 @@ class RunnerResponse:
     latency_seconds: float = 0.0
     model_name: str = ""
     raw_response: dict[str, object] = field(default_factory=dict)
+    cached: bool = False
+    """True when the answer was read from the response cache instead of the model."""
 
 
 class BaseRunner(ABC):
@@ -41,3 +43,7 @@ class BaseRunner(ABC):
         Returns:
             RunnerResponse containing generated text and execution metadata.
         """
+
+    def model_digest(self) -> str:
+        """Content digest of the exact model weights, or "" when the runner cannot tell."""
+        return ""

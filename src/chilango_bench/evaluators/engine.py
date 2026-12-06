@@ -1,6 +1,7 @@
 """Evaluation engine orchestrating dataset execution, scoring, and metrics."""
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
 from chilango_bench.core.exceptions import EvaluatorError, RunnerError
@@ -92,18 +93,38 @@ class EvaluationEngine:
                 "latency_seconds": response.latency_seconds,
                 "prompt_tokens": response.prompt_tokens,
                 "completion_tokens": response.completion_tokens,
+                "cached": response.cached,
             }
         )
 
     def run_benchmark(
-        self, items: list[BenchmarkItem], on_result: ProgressCallback | None = None
+        self,
+        items: list[BenchmarkItem],
+        on_result: ProgressCallback | None = None,
+        *,
+        concurrency: int = 1,
     ) -> tuple[list[EvaluationResult], BenchmarkMetrics]:
-        results: list[EvaluationResult] = []
-        for index, item in enumerate(items, start=1):
-            results.append(self.evaluate_item(item))
-            if on_result is not None:
-                on_result(index, len(items), results[-1])
-        return results, aggregate_metrics(results)
+        """Grade every item with at most `concurrency` model calls in flight; keeps item order.
+
+        If the run is interrupted, items not yet started are cancelled and the error is raised.
+        """
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least 1")
+        results: dict[int, EvaluationResult] = {}
+        pool = ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="chilango-eval")
+        try:
+            futures = {pool.submit(self.evaluate_item, item): i for i, item in enumerate(items)}
+            for done, future in enumerate(as_completed(futures), start=1):
+                result = future.result()
+                results[futures[future]] = result
+                if on_result is not None:
+                    on_result(done, len(items), result)
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown()
+        ordered = [results[i] for i in range(len(items))]
+        return ordered, aggregate_metrics(ordered)
 
     def _evaluator_for(self, item: BenchmarkItem) -> BaseEvaluator:
         if item.eval_type is EvaluationType.MULTIPLE_CHOICE:
