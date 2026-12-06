@@ -104,6 +104,24 @@ uv run chilango-bench eval -d datasets/v1/chilango-bench.jsonl -m gpt-4o-mini -p
 
 Add `--judge <model>` to grade the rubric items, `--limit 10` for a smoke test, `--accepted-only` to score only reviewed items.
 
+### Resume, reuse and run in parallel
+
+Every answer is cached on disk in `~/.cache/chilango-bench` (or `$CHILANGO_CACHE_DIR`, or `--cache-dir`). The key covers the provider, the endpoint without credentials, the model, its Ollama digest, the exact prompt and the generation settings. If a run stops (Ctrl+C, a crash, the server going down), run the same command again: finished calls are read from the cache and only the rest are sent.
+
+```text
+$ uv run chilango-bench eval -d datasets/v1/chilango-bench.jsonl -m qwen2.5:7b -p ollama --limit 60 --concurrency 2 -o runs/qwen7b.json
+...
+interrupted; 8 new answer(s) cached in ~/.cache/chilango-bench, plus any call still in flight once it finishes; run the same command to resume
+$ uv run chilango-bench eval -d datasets/v1/chilango-bench.jsonl -m qwen2.5:7b -p ollama --limit 60 --concurrency 2 -o runs/qwen7b.json
+...
+cache ~/.cache/chilango-bench: 10 of 60 answers from the cache
+qwen2.5:7b: 76.7% accuracy (95% CI 65.0%-86.7%), 46/60 correct
+  ...
+  unresolved answers: 0, errors: 0, mean latency: 1.24s over 50 new answer(s), cached ones excluded
+```
+
+Answers read from the cache are marked `"cached": true` in the report and left out of the latency figures. `--no-cache` turns the cache off. `--concurrency N` keeps up to N calls in flight (default 1); latency then includes time spent queueing. What the key covers, and what Ollama can still change under it: [docs/METHODOLOGY.md](https://github.com/DiegoTepichin/chilango-bench/blob/main/docs/METHODOLOGY.md#response-cache).
+
 ### Build a leaderboard
 
 ```bash

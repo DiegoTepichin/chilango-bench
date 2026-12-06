@@ -30,7 +30,7 @@ v1.0 scope lives in `docs/PLAN.md`; methodology in `docs/METHODOLOGY.md`. Ideas 
 - `uv sync`: install the project and dev dependencies.
 - `uv run ruff check .` / `uv run ruff format --check .` / `uv run mypy .` / `uv run pytest`: the CI checks.
 - `uv run chilango-bench validate datasets/v1/chilango-bench.jsonl`: schema, counts, review status and option-length bias.
-- `uv run chilango-bench eval -d <dataset> -m <model> -p mock|openai|ollama [--base-url] [--judge] [--limit] [--accepted-only] -o <report.json>`: run a model.
+- `uv run chilango-bench eval -d <dataset> -m <model> -p mock|openai|ollama [--base-url] [--judge] [--limit] [--accepted-only] [--concurrency N] [--no-cache] [--cache-dir DIR] -o <report.json>`: run a model; answers are cached in `~/.cache/chilango-bench` and an interrupted run resumes.
 - `uv run chilango-bench review <dataset> --reviewer <handle>`: interactive item review.
 - `uv run chilango-bench leaderboard -r results`: Markdown leaderboard from reports.
 

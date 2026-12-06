@@ -104,6 +104,24 @@ uv run chilango-bench eval -d datasets/v1/chilango-bench.jsonl -m gpt-4o-mini -p
 
 Agrega `--judge <modelo>` para calificar los ítems de rúbrica, `--limit 10` para una prueba rápida y `--accepted-only` para usar solo ítems revisados.
 
+### Reanudar, reutilizar y correr en paralelo
+
+Cada respuesta se guarda en disco en `~/.cache/chilango-bench` (o `$CHILANGO_CACHE_DIR`, o `--cache-dir`). La clave cubre el proveedor, el endpoint sin credenciales, el modelo, su digest de Ollama, el prompt exacto y los ajustes de generación. Si una corrida se detiene (Ctrl+C, un fallo, el servidor caído), vuelve a correr el mismo comando: las llamadas terminadas se leen de la caché y solo se envían las demás.
+
+```text
+$ uv run chilango-bench eval -d datasets/v1/chilango-bench.jsonl -m qwen2.5:7b -p ollama --limit 60 --concurrency 2 -o runs/qwen7b.json
+...
+interrupted; 8 new answer(s) cached in ~/.cache/chilango-bench, plus any call still in flight once it finishes; run the same command to resume
+$ uv run chilango-bench eval -d datasets/v1/chilango-bench.jsonl -m qwen2.5:7b -p ollama --limit 60 --concurrency 2 -o runs/qwen7b.json
+...
+cache ~/.cache/chilango-bench: 10 of 60 answers from the cache
+qwen2.5:7b: 76.7% accuracy (95% CI 65.0%-86.7%), 46/60 correct
+  ...
+  unresolved answers: 0, errors: 0, mean latency: 1.24s over 50 new answer(s), cached ones excluded
+```
+
+Las respuestas leídas de la caché quedan marcadas con `"cached": true` en el reporte y no cuentan en las cifras de latencia. `--no-cache` desactiva la caché. `--concurrency N` mantiene hasta N llamadas a la vez (por defecto 1); entonces la latencia incluye el tiempo en cola. Qué cubre la clave y qué puede seguir cambiando Ollama sin que cambie: [docs/METHODOLOGY.md](docs/METHODOLOGY.md#response-cache) (en inglés).
+
 ### Generar un leaderboard
 
 ```bash

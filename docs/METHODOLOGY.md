@@ -66,7 +66,40 @@ These rules are deterministic but imperfect. They were corrected after reading e
 
 `reporting/models.py`. Every run writes a JSON report with the benchmark version, the dataset path, item count and SHA-256, the provider and endpoint, temperature, max tokens, prompt template, judge model, all metrics and every item's response and grade. The leaderboard (`reporting/leaderboard.py`) is generated only from these files and groups runs that share dataset hash, item count, template and judge. Corrupt or invalid report files are listed as errors, never silently skipped.
 
-To reproduce a published row: check out the commit, run `chilango-bench eval` with the settings in the report, and compare the dataset hash.
+To reproduce a published row: check out the commit, run `chilango-bench eval` with the settings in the report, and compare the dataset hash. Use `--no-cache` so that every answer is asked again instead of read from your cache.
+
+## Response cache
+
+`runners/cache.py`. `eval` stores every successful model answer on disk and reuses it when the same request comes again. An interrupted run then resumes without repeating finished calls. The cache key is the reproducibility contract: an answer is reused only when all of these match.
+
+| In the key | Notes |
+|---|---|
+| Provider | `mock`, `openai` or `ollama`. |
+| Endpoint | Scheme, host, port and path of the base URL. User, password, query string and fragment are dropped, so credentials never reach the key or the files. API keys are never part of it. |
+| Model | The name passed with `-m` (or `-j` for the judge). |
+| Model digest | Ollama only: the digest `GET /api/tags` lists for that model name, also saved as `model_digest` in the report. Empty for other providers, and when Ollama cannot be reached or does not list the model. |
+| System prompt and prompt | The exact text sent, after the prompt template is applied. A new template or an edited item is a new key. |
+| Temperature and max tokens | As sent. |
+| Cache format | A version number, bumped if the key or the entry layout changes. |
+
+What Ollama can still change under the same key:
+
+- **Its own version.** Upgrading Ollama can change the inference engine and the answers for the same weights; the server version is not in the key.
+- **Server settings the request does not carry:** context length, KV-cache quantization, flash attention, how requests are batched together. `--concurrency` is not in the key either.
+- **Hardware and numerics.** The same model can answer differently on another machine or backend, and even on the same one: re-running llama3.2:3b at temperature 0 changed one answer out of 157 (see the limitations below). A cached answer is the one recorded, not a fresh draw.
+- **Sampling.** No seed is sent. Above temperature 0, a cached answer is one sample, reused instead of drawn again.
+
+With the `openai` provider there is no digest. A provider can serve a new snapshot under the same model name; the `model` the API returned is stored in each entry but is not part of the key.
+
+Other rules:
+
+- Only successful answers are stored. A call that failed is asked again on the next run.
+- Judge calls are cached the same way, under the judge's own model and its prompt, which includes the candidate's answer.
+- An entry that is damaged, of another format, or that does not match its request exactly is ignored and rewritten.
+- Each entry is written to a temporary file and renamed into place, so an interruption never leaves half an entry. On macOS and Linux, folders are created with mode 0700 and files with 0600.
+- **Latency.** A cached answer keeps the latency measured when it was first asked, labelled `"cached": true` in the report. It is left out of `total_latency_seconds` and `mean_latency_seconds`, which describe only the calls made in that run; `cached_items` counts the rest. If every answer came from the cache, latency is reported as 0 and the CLI says it was not measured.
+- **Concurrency.** `--concurrency N` keeps up to N calls in flight (default 1, as before). Results stay in dataset order. Above 1, latency includes time spent queueing at the server, so it is not comparable with a sequential run; the report records `concurrency`.
+- **Ctrl+C.** Calls not yet started are cancelled, calls in flight finish and are cached, no report is written, and the exit code is 130.
 
 ## Known limitations
 
