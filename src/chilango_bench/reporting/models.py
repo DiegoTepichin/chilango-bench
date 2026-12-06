@@ -34,6 +34,10 @@ class RunSettings(BaseModel):
     max_tokens: int
     prompt_template: str
     judge_model: str | None = None
+    concurrency: int = 1
+    """Model calls in flight at once; above 1, latency includes time spent queueing."""
+    model_digest: str | None = None
+    """Digest of the model weights when the provider reports one (Ollama)."""
 
 
 class RunReport(BaseModel):

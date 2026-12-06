@@ -1,7 +1,8 @@
 """Runtime configuration loaded from environment variables."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,7 @@ class Settings:
     ollama_base_url: str = "http://localhost:11434/v1"
     timeout_seconds: float = 30.0
     max_retries: int = 3
+    cache_dir: Path = field(default_factory=lambda: _cache_dir())
 
 
 def get_settings() -> Settings:
@@ -44,4 +46,15 @@ def get_settings() -> Settings:
         ollama_base_url=ollama_base_url,
         timeout_seconds=timeout,
         max_retries=retries,
+        cache_dir=_cache_dir(),
     )
+
+
+def _cache_dir() -> Path:
+    """`CHILANGO_CACHE_DIR`, else `$XDG_CACHE_HOME/chilango-bench`, else `~/.cache/...`."""
+    explicit = os.getenv("CHILANGO_CACHE_DIR", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    xdg = os.getenv("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".cache"
+    return base / "chilango-bench"
